@@ -1,0 +1,115 @@
+# Context Ecosystem 設定（人が編集するファイル）。config.yaml にコピーして使う（config.yaml はコミットしない）。
+# パスの ~ はホーム（~）に展開される。相対パスは context_root からの相対。
+
+# Context 格納フォルダ = OKF v0.3 バンドルのルート。
+# ~/.codex/AGENTS.md などが既にここを「ユーザーのコンテキスト置き場」として参照している。
+context_root: ~/.claude/docs
+bundle_title: 自分の Context 格納フォルダ
+bundle_description: 会話ログ・変換済み資料・メール・判断基準を OKF 形式で蓄積し、全 AI ツールが参照する個人コンテキスト。
+
+# ---------------------------------------------------------------- スキル1
+tui_export:
+  projects_dir: ~/.claude/projects       # Claude Code（CLI/デスクトップ）の会話ログ jsonl
+  idle_minutes: 30                       # 最終更新からこの分数操作がなければ「無操作」とみなす
+  lookback_days: 3                       # これより前に止まったセッションは対象外（初回の大量出力防止）
+  min_user_turns: 1
+  out_subdir: md/claude-sessions         # Context 側の保存先（月別サブフォルダを作る）
+  cwd_copy: true                         # セッションのカレントディレクトリにも同じファイルを書く
+  cwd_subdir: claude-sessions            # カレント側のサブフォルダ（"" で直下）。<cwd>/output があればその下に作る
+  include_thinking: false
+  include_tool_calls: true               # ツール呼び出しは1行の要約だけ入れる
+  exclude_markers:                       # 最初のユーザー発言にこれを含むセッションは書き出さない
+    - "[context-ecosystem:scheduled]"
+
+# ---------------------------------------------------------------- スキル2
+raw2md:
+  targets:
+    - src: ~/.claude/docs/raw
+      out: ~/.claude/docs/md
+      exclude:
+        - "Plaud/*.mp3"                  # 別のツールが文字起こしする音声を外す例
+        - "mail/**"                      # メールはスキル3が担当
+      html:                              # 人が読む図入り HTML も作る（図は埋め込み、1ファイルで完結）
+        - glob: "kindle/**/*.md"
+          out: ~/.claude/docs/html         # md と同じ相対パスで置く（md/kindle/x.md → html/kindle/x.html）
+          kindle: true                   # ページ表示・柱の除去、画面の切れ目の段落つなぎ
+  max_files_per_run: 300
+  budget_minutes: 50                     # この時間を超えたら新しいファイルに着手しない（残りは次回）
+  wrap_markdown: true                    # raw の .md/.txt も OKF frontmatter を付けて md 側に作る
+  skip_sibling_transcript: true          # 音声と同じ名前で始まる .md/.txt が隣にあれば文字起こし済みとみなす
+  pdf_ocr_fallback: true                 # 文字が取れない PDF は yomitoku で OCR
+  ocr_images: true
+  whisper_model: small
+  whisper_language: ja
+  # yomitoku を別の venv に入れている場合（未設定なら OCR は飛ばす）
+  # yomitoku_python: ~/yomitoku/.venv/Scripts/python.exe
+  # yomitoku_script: ~/yomitoku/pdf_to_markdown.py
+
+# ---------------------------------------------------------------- スキル3
+mail:
+  out_subdir: md/mail                    # md/mail/gmail/YYYY-MM/, md/mail/outlook/YYYY-MM/
+  body_max_chars: 6000                   # 1通あたりの本文上限（引用履歴は削る）
+  gmail:
+    enabled: true
+    query_extra: "-category:promotions -category:social -category:forums"
+    first_run_lookback_days: 7
+    max_threads_per_run: 25              # コネクタ経由は1スレッドずつ読むので上限を置く
+    imap_credential: context-ecosystem-gmail   # Windows 資格情報マネージャーの汎用資格情報名（あれば IMAP を使う）
+    imap_folders: ["[Gmail]/All Mail"]
+    my_addresses: ["you@example.com"]
+  outlook:
+    enabled: true
+    drop_dir: raw/mail/outlook           # Outlook からドラッグした .eml/.msg を置くフォルダ
+    my_addresses: []
+
+# ---------------------------------------------------------------- スキル5
+youtube:
+  # 気になる動画を入れる再生リスト（「限定公開」にするとログインなしで読める。「非公開」は読めない）
+  playlists: []
+  #  - url: https://www.youtube.com/playlist?list=PLxxxxxxxx
+  #    name: あとで読ませる動画               # md の「取り込み元」に出る名前（省略時は再生リストの題名）
+  out_subdir: md/youtube                 # md/youtube/YYYY-MM/<公開日>_<タイトル>_<動画ID>.md
+  languages: [ja, en]                    # 字幕を探す順（手動字幕 → 自動生成字幕）。どちらも無ければ元の言語
+  max_videos_per_run: 20
+  request_interval_sec: 3                # 短時間に取りすぎると YouTube に一時的に止められるので間を空ける
+  max_attempts: 2                        # 失敗した動画はこの回数まで再挑戦
+  whisper_fallback: true                 # 字幕の無い動画は音声を一時的に落として Whisper（音声は残さない）
+  whisper_max_minutes: 90                # これより長い字幕なし動画は文字起こししない
+  whisper_model: small
+  whisper_language: auto                 # 動画の言語が分からないときの言語（auto = Whisper の自動判定）
+  paragraph_seconds: 60                  # 字幕の細切れを約この秒数ごとの段落にまとめる
+  description_max_chars: 1500            # 概要欄を載せる上限
+
+# ---------------------------------------------------------------- スキル4
+criteria:
+  out_subdir: judgement                  # judgement/criteria/A-0001.md ... と judgement/decision-criteria.md
+  sources:                               # 抽出元（上から優先。各パターンの中では新しい順）
+    - md/kindle/**/*.md                  # 本
+    - md/claude-sessions/**/*.md        # 会話ログ（まとめ + ユーザー発言だけを渡す）
+    - md/mail/**/*.md                    # メール（[本人送信]/[受信] を区別して渡す）
+    - md/Plaud/**/*.md                   # 録音の文字起こし
+    - md/**/*.md                         # その他の変換済み資料（製品資料・メモなど）
+  exclude:                               # 抽出元にしないもの（他人の意見が中心で、本人の基準と混ざるため）
+    - md/youtube/**                      # スキル5の YouTube 文字起こし
+    - md/小説/**                         # 小説（登場人物の考えが混ざるため）
+  interview_os: ~/判断基準壁打ち/output/判断OS.md   # hantei-kijun-kabeuchi スキルが育てる確認済みの判断基準
+  max_chars_per_run: 60000
+  max_chars_per_file: 15000
+  digest_file: judgement/decision-criteria.md
+  digest_max_chars: 6000                 # 全ツールの共通指示に毎回読み込まれるので小さく保つ（全件は criteria/ を検索）
+  digest_min_confidence: 強い推測        # 明言 / 強い推測 / 仮説。これ以上の確度の「本人の」基準だけ配る
+  distribute:                            # 全 AI ツールへの配布先（マーカーで囲んだ部分だけを書き換える）
+    - tool: Claude Code
+      file: ~/.claude/CLAUDE.md
+      mode: import                       # @参照を1行入れる（中身は毎回最新を読む）
+    - tool: Codex
+      file: ~/.codex/AGENTS.md
+      mode: embed                        # ダイジェスト本文を埋め込む
+    - tool: GitHub Copilot CLI
+      file: ~/.copilot/copilot-instructions.md
+      mode: embed
+      only_if_exists: ~/.copilot
+    - tool: Gemini CLI
+      file: ~/.gemini/GEMINI.md
+      mode: import
+      only_if_exists: ~/.gemini
